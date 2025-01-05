@@ -66,7 +66,7 @@ def gpt(img):
     cv2.waitKey(0)
     cv2.destroyAllWindows()
     return mean_thresh
-
+# dev is awesome
 def processing_files():
     image_file = "../OCR/ocr.jpg"
     go_through_threshing(image_file)
