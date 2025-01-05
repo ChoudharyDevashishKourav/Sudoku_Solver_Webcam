@@ -66,31 +66,7 @@ def gpt(img):
     cv2.waitKey(0)
     cv2.destroyAllWindows()
     return mean_thresh
-def contour1(img):
-    contours, hierarchy = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contour_image = img.copy()
-    contour_image = cv2.cvtColor(contour_image, cv2.COLOR_GRAY2BGR)
-    cv2.drawContours(contour_image, contours, -1, (0, 255, 0), 2)
-    cv2.imshow("external", contour_image)
-    return contours
-def contour2(img):
-    contours, hierarchy = cv2.findContours(img, cv2.RETR_LIST, cv2.CHAIN_APPROX_TC89_L1)
-    contour_image = img.copy()
-    contour_image = cv2.cvtColor(contour_image, cv2.COLOR_GRAY2BGR)
-    cv2.drawContours(contour_image, contours, -1, (0, 255, 0), 2)
-    cv2.imshow("list", contour_image)
-def contour3(img):
-    contours, hierarchy = cv2.findContours(img, cv2.RETR_TREE, cv2.CHAIN_APPROX_TC89_L1)
-    contour_image = img.copy()
-    contour_image = cv2.cvtColor(contour_image, cv2.COLOR_GRAY2BGR)
-    cv2.drawContours(contour_image, contours, -1, (0, 255, 0), 2)
-    cv2.imshow("tree", contour_image)
-def contour4(img):
-    contours, hierarchy = cv2.findContours(img, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_TC89_L1)
-    contour_image = img.copy()
-    contour_image = cv2.cvtColor(contour_image, cv2.COLOR_GRAY2BGR)
-    cv2.drawContours(contour_image, contours, -1, (0, 255, 0), 2)
-    cv2.imshow("ccomp", contour_image)
+
 def processing_files():
     image_file = "../OCR/ocr.jpg"
     go_through_threshing(image_file)
