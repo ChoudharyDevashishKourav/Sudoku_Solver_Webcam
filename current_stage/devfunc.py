@@ -73,7 +73,6 @@ def draw_cnt(best_cnt, mask):
     else:
         print("Invalid contour: best_cnt is empty or None")
     return mask
-
 def point(img):
     res = cv2.bitwise_and(ver_line(img), hor_line(img))
     return res
@@ -101,6 +100,7 @@ def centroid(res, img):
     else:
         print(f"Expected 100 centroids, but got {len(centroids)}")
         return centroids,0, False
+
 def warp(bm, res2):
     src = np.array([bm[0][0], bm[0][9], bm[9][0], bm[9][9]], np.float32)
     dst = np.array([[0, 0], [450, 0], [0, 450], [450, 450]], np.float32)
@@ -115,21 +115,6 @@ def splitBoxes(img):
         for box in cols:
             boxes.append(box)
     return boxes
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def thick_font(img):
