@@ -1,7 +1,7 @@
-# from time import sleep
-# import cv2
-# import numpy as np
-# import pytesseract as pyt
+from time import sleep
+import cv2
+import numpy as np
+import pytesseract as pyt
 import cv2
 
 from devfunc import *
@@ -15,28 +15,48 @@ while True:
         if cv2.waitKey(1) & 0xFF == ord('q'):
             cv2.destroyAllWindows()
             break
-ij = 0
-while ij < 100:
-        img1 = pic(cap)
-        img2, res2, mask = process1(img1)
-        best_cnt, img3 = process2(img2)
-        mask = draw_cnt(best_cnt, mask)
-        bit_wise_and = cv2.bitwise_and(img2, mask)
-        point_on_pic = point(bit_wise_and)
-        bm, b, flag = centroid(point_on_pic, img1)
-        ij = ij+1
-        if flag:
-                break
-        if ij > 98:
-                print("ERROR_BECAUSE_OF_USER: Could Not Right Contour, Program Terminated!!!!!!!!!")
-                sys.exit()
-print("yes finallly")
-warped_image = warp(bm, res2)
-cv2.imshow("warp", warped_image)
+
+def loop1(cap):
+        ij = 0
+        while True:
+                img1 = pic(cap)
+                img2, res2BGR, mask = process1(img1)
+                best_cnt, img3 = process2(img2)
+                mask = draw_cnt(best_cnt, mask)
+                bit_wise_and = cv2.bitwise_and(img2, mask)
+                ovlap_co_img = hv_overlap(bit_wise_and)
+                bm, flag = centroid(ovlap_co_img, img1)
+                ij = ij+1
+                if flag:
+                        return bm, img1, img2
+                if ij > 98:
+                        print("ERROR_BECAUSE_OF_USER: Could Not Right Contour, Program Terminated!!!!!!!!!")
+                        sys.exit()
+bm, img1, img2 = loop1(cap)
+filtered_points, filtered_rows, corner_of_grid = arrange_and_filter(bm)
+
+filtered_points_img = draw_grid_on_image(filtered_rows, img1)
+cv2.imshow("filtered point on image", filtered_points_img)
+
+warped_image = warp(corner_of_grid, img2)
+cv2.imshow("warped_image", warped_image)
 cv2.waitKey(0)
-warped_image = cv2.cvtColor(warped_image, cv2.COLOR_BGR2GRAY)
 boxes = splitBoxes(warped_image)
-print("Succesfull got "+str(len(boxes))+" boxes!!!")
+cv2.imshow("processed_box", preprocess_box(boxes[3]))
+cv2.waitKey(0)
+cv2.destroyAllWindows()
+cap.release()
+#
+# dev_contour(boxes[0])
+# cv2.waitKey(0)
+# grid = process_points(bm)
+# visualize_points(bm, grid)
+
+
+# print("Succesfull got "+str(len(boxes))+" boxes!!!")
+
+# sudoku = recognize_digits(boxes)
+# print("Sudoku Grid:\n", sudoku)
 
 # model = tf.keras.models.load_model('handwrittenRecognition.keras')
 # for i in range(18):
