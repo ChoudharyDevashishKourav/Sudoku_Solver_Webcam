@@ -1,5 +1,4 @@
 import cv2
-# import pytesseract as pyt
 import numpy as np
 def pic(cap):
     ret, frame = cap.read()
@@ -32,6 +31,12 @@ def process2(image):
                 max_area = area
                 best_cnt = cnt
     return best_cnt, mean_thresh
+def draw_cnt(best_cnt, mask):
+    if best_cnt is not None and len(best_cnt) > 0:
+        cv2.drawContours(mask, [best_cnt], -1, 255, -1)
+    else:
+        print("Invalid contour: best_cnt is empty or None")
+    return mask
 def ver_line(res):
     # Preprocessing
     kernelx = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3))
@@ -93,15 +98,9 @@ def hor_line(res):
     closey = close.copy()
     # cv2.imshow("hori", close)
     return closey
-def draw_cnt(best_cnt, mask):
-    if best_cnt is not None and len(best_cnt) > 0:
-        cv2.drawContours(mask, [best_cnt], -1, 255, -1)
-    else:
-        print("Invalid contour: best_cnt is empty or None")
-    return mask
 def hv_overlap(img):
     ovlap_co_img = cv2.bitwise_and(ver_line(img), hor_line(img))
-    cv2.imshow("point", ovlap_co_img)
+    # cv2.imshow("point", ovlap_co_img)
     # cv2.waitKey(0)
     return ovlap_co_img
 def centroid(ovlap_co_img, img):
@@ -231,6 +230,61 @@ def warp(corners, res2BGR):
     retval = cv2.getPerspectiveTransform(src, dst)
     warped = cv2.warpPerspective(res2BGR, retval, (450, 450))
     return warped
+def warp_back(modified_warped, corners, original_image):
+    # Define the source (destination points of warp) and destination (original corners) points
+    src = np.array([[0, 0], [450, 0], [0, 450], [450, 450]], np.float32)
+    dst = np.array(corners, np.float32)
+
+    # Compute the inverse perspective transform
+    inverse_matrix = cv2.getPerspectiveTransform(src, dst)
+
+    # Warp the modified warped image back to the original perspective
+    h, w = original_image.shape[:2]
+    unwarped = cv2.warpPerspective(modified_warped, inverse_matrix, (w, h))
+
+    return unwarped
+def overlay_unwarped_on_original(original_image, unwarped, corners):
+
+    original_image = cv2.cvtColor(original_image, cv2.COLOR_GRAY2BGR)
+    # Create a blank mask for the original image dimensions
+    mask = np.zeros_like(original_image, dtype=np.uint8)
+    points = np.array(corners, np.int32)
+    cv2.fillPoly(mask, [points], (255, 255, 255))  # Fill the grid area in the mask
+
+    # Resize the unwarped image to match the grid size in the original image
+    h, w = original_image.shape[:2]
+    warped_back_mask = np.zeros((h, w, 3), dtype=np.uint8)
+    retval = cv2.getPerspectiveTransform(
+        np.array([[0, 0], [450, 0], [0, 450], [450, 450]], np.float32),
+        np.array(corners, np.float32)
+    )
+    cv2.warpPerspective(unwarped, retval, (w, h), warped_back_mask, flags=cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT)
+
+    # Create an inverted mask for the background
+    mask_inv = cv2.bitwise_not(mask)
+
+    # Keep the background from the original image
+    original_background = cv2.bitwise_and(original_image, mask_inv)
+
+    # Combine the original background with the warped-back grid
+    blended = cv2.add(original_background, warped_back_mask)
+
+    return blended
+
+
+def replace_black_pixels(original_image, unwarped_image):
+    original_image = cv2.cvtColor(original_image, cv2.COLOR_GRAY2BGR)
+    # Ensure both images have the same dimensions
+    if original_image.shape != unwarped_image.shape:
+        raise ValueError("Both images must have the same dimensions.")
+
+    # Replace black pixels in the unwarped image with pixels from the original image
+    mask = (unwarped_image == [0, 0, 0]).all(axis=-1)  # Mask for black pixels
+    unwarped_image[mask] = original_image[mask]
+
+    return unwarped_image
+
+
 def splitBoxes(img):
     rows = np.vsplit(img,9)
     boxes=[]
@@ -243,55 +297,132 @@ def splitBoxes(img):
 def preprocess_box(box):
     """
     Preprocess a single Sudoku grid box to remove noise and enhance digit visibility.
-
     Args:
     - box: Input image of the grid box (grayscale).
-
-    Returns:
-    - preprocessed_box: Processed image of the box.
     """
-    # Step 1: Crop to remove boundaries
-    cropped_box = box[5:45, 5:45]
-
+    # cv2.imshow("starting testing", box)
     # Step 2: Thresholding
-    thresh_box = cv2.adaptiveThreshold(
-        cropped_box, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2
-    )
 
-    # Step 3: Contour Analysis (Keep Largest Component)
-    contours, _ = cv2.findContours(thresh_box, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    thresh_box = cv2.adaptiveThreshold(box, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2)
+    # cv2.imshow("thresh_box", thresh_box)
+    ''''GPT remove boundary'''
+    contours, _ = cv2.findContours(thresh_box, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    # Create a mask to keep only the largest central contour (the digit)
     mask = np.zeros_like(thresh_box)
-    if contours:
-        # Find the largest contour by area
-        largest_contour = max(contours, key=cv2.contourArea)
-        cv2.drawContours(mask, [largest_contour], -1, 255, -1)
+    # maskBGR = cv2.cvtColor(box, cv2.COLOR_GRAY2BGR)
+    for contour in contours:
+        # Compute the bounding box for each contour
+        x, y, w, h = cv2.boundingRect(contour)
+        print(x,y,w,h,sep=",", end="-> ")
+        # Check if the contour is near the edges
+        if w<10 or h<18 or w>25 or h>27:
+            print("hata diya")
+            # cv2.imshow("hata diye inhe", cv2.rectangle(maskBGR.copy(), (x, y), (x + w, y + h), (0, 255, 0), 2))
+            # cv2.waitKey(0)
+            continue
+        print("These are included ++++++++++++++++++++++")
+        # cv2.imshow("rectangle bounding created", cv2.rectangle(maskBGR.copy(), (x, y), (x + w, y + h), (0, 255, 0), 2))
+        # cv2.waitKey(0)
 
-    # Step 4: Mask and Extract Digit
-    digit = cv2.bitwise_and(thresh_box, mask)
-
-    # Step 5: Resize and Normalize
-    digit = cv2.resize(digit, (42, 42))  # Resize to standard size for OCR
-    digit = cv2.copyMakeBorder(digit, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=0)  # Add padding
-
-    return digit
+        cv2.drawContours(mask, [contour], -1, 255, -1)
+    # cv2.imshow("mask", mask)
+    # Apply the mask to the original image
+    result = cv2.bitwise_and(box, mask)
+    result = cv2.resize(result,(28,28))
+    # cv2.imshow("result", result)
+    # cv2.waitKey(0)
+    _, result = cv2.threshold(result, 200, 255, cv2.THRESH_TOZERO_INV)
+    _, result = cv2.threshold(result, 1, 255, cv2.THRESH_BINARY)
+    # result = cv2.copyMakeBorder(result, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=160)  # Add padding
+    return result
+    """"gpt over"""
+    # # Step 3: Contour Analysis (Keep Largest Component)
+    # contours, _ = cv2.findContours(thresh_box, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # mask = np.zeros_like(thresh_box)
+    # maskBGR = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+    # cv2.imshow("countours", cv2.drawContours(maskBGR.copy(), contours, -1, (0,255,0), 1))
+    # # Loop through each contour and remove the ones far from the center
+    # threshold_distance = 25  # You can adjust this threshold value
+    #
+    # filtered_contours = []
+    # for contour in contours:
+    #     cx, cy = get_contour_center(contour)
+    #
+    #     # Calculate the distance from the contour center to the expected center
+    #     distance = np.sqrt((cx - box_center[0]) ** 2 + (cy - box_center[1]) ** 2)
+    #
+    #     # If the distance is less than the threshold, keep the contour
+    #     if distance < threshold_distance:
+    #         cv2.imshow("dist-cnt", cv2.drawContours(maskBGR.copy(), contours, -1, (0, 0, 255), 1))
+    #
+    #         filtered_contours.append(contour)
+    #         print("----------------------------yes  is: " + str(distance) + " with cnt area: "+ str(cv2.contourArea(contour)))
+    #
+    #
+    # if filtered_contours:
+    #     cv2.imshow("filtered_cnt", cv2.drawContours(maskBGR, filtered_contours, -1, (255, 0, 0), 1))
+    #
+    #     # Find the largest contour by area
+    #     largest_contour = max(contours, key=cv2.contourArea)
+    #     cv2.drawContours(mask, [largest_contour], -1, 255, -1)
+    #     # cv2.imshow("largest cnt", mask)
+    #
+    # # Step 4: Mask and Extract Digit
+    # digit = cv2.bitwise_and(thresh_box, mask)
+    # # cv2.imshow("digit before", digit)
+    #
+    # # Step 5: Resize and Normalize
+    # digit = cv2.resize(digit, (42, 42))  # Resize to standard size for OCR
+    # digit = cv2.copyMakeBorder(digit, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=255)  # Add padding
+    # # cv2.imshow("digit after", digit)
+    # return digit
 def dev_contour(img):
+    cv2.imshow('Original_box', img)
     # Step 2: Threshold the image
-    # ret, binary = cv2.threshold(img, 127, 255, cv2.THRESH_BINARY_INV)
     thresh_box = cv2.adaptiveThreshold(img, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2)
-    cv2.imshow('binary in countojr dev', thresh_box)
+    cv2.imshow('thresholding', thresh_box)
 
     # Step 3: Find contours
-    contours, hierarchy = cv2.findContours(thresh_box, cv2.RETR_LIST, cv2.CHAIN_APPROX_TC89_KCOS)
+    contours, _ = cv2.findContours(thresh_box, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
 
     # Step 4: Draw contours on a blank image
-    contour_image = np.zeros_like(img)  # Create a blank image (same size as input)
-    cv2.drawContours(contour_image, contours, -1, (0, 255, 0), 2)  # Draw all contours in green
+    contour_image = np.zeros_like(thresh_box)  # Create a blank image (same size as input)
+    contour_image = cv2.cvtColor(contour_image, cv2.COLOR_GRAY2BGR)
+    cv2.drawContours(contour_image, contours, -1, (0,0,255), 1)  # Draw all contours in green
 
     # Step 5: Display the result
     cv2.imshow('Contours', contour_image)
+dev = [[34,34,34],[4,6,3],[3,56,4,554,4]]
 
+sudoku=[[0,0,4,2,0,6,1,0,0],
+        [0,0,3,0,4,0,2,9,6],
+        [6,1,0,8,7,0,3,5,0],
+        [1,0,7,9,8,0,4,0,0],
+        [0,0,5,0,0,0,6,0,0],
+        [0,0,9,0,5,3,7,0,8],
+        [0,5,6,0,9,1,0,4,2],
+        [4,2,1,0,6,0,9,0,0],
+        [0,0,8,7,0,4,5,0,0]
+]
 
+def overlay_numbers(img, numbers):
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    cell_size = img.shape[0] // 9
 
+    for row in range(9):
+        for col in range(9):
+            if numbers[row][col] != 0:  # Only draw non-zero numbers
+                text = str(numbers[row][col])
+                font_scale = 0.8
+                thickness = 2
+                # Calculate position to center the text
+                text_size = cv2.getTextSize(text, font, font_scale, thickness)[0]
+                text_x = col * cell_size + (cell_size - text_size[0]) // 2
+                text_y = row * cell_size + (cell_size + text_size[1]) // 2
+                cv2.putText(img, text, (text_x, text_y), font, font_scale, (255, 0, 0), thickness)
+
+    return img
 # Recognise points
 import pytesseract
 def recognize_digits(cells):
@@ -306,13 +437,15 @@ def recognize_digits(cells):
     """
     sudoku_grid = np.zeros((9, 9), dtype=int)
     for i, cell in enumerate(cells):
-        # Preprocess the cell
-        _, binary = cv2.threshold(cell, 128, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        # # Preprocess the cell
+        # _, binary = cv2.threshold(cell, 128, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
         # Extract the digit using OCR
-        text = pytesseract.image_to_string(binary, config='--psm 10 digits')
+        text = pytesseract.image_to_string(cell, config='--psm 10 digits')
         digit = int(text.strip()) if text.strip().isdigit() else 0
-
+        cv2.imshow("OCR",cell)
+        print("OCR Answer is: "+ str(digit))
+        cv2.waitKey(0)
         # Map to grid
         row, col = divmod(i, 9)
         sudoku_grid[row, col] = digit
@@ -504,3 +637,44 @@ def bigGPTcontour(contours):
         ordered_corners = reorder(corners)
         return ordered_corners
     else: print("gpt contour not work else consign")
+
+def dev_display_images(arr):
+    return arr
+def stackImages(imgArray,scale):
+    rows = len(imgArray)
+    cols = len(imgArray[0])
+    rowsAvailable = isinstance(imgArray[0], list)
+    width = imgArray[0][0].shape[1]
+    height = imgArray[0][0].shape[0]
+    if rowsAvailable:
+        for x in range ( 0, rows):
+            for y in range(0, cols):
+                imgArray[x][y] = cv2.resize(imgArray[x][y], (0, 0), None, scale, scale)
+                if len(imgArray[x][y].shape) == 2: imgArray[x][y]= cv2.cvtColor( imgArray[x][y], cv2.COLOR_GRAY2BGR)
+        imageBlank = np.zeros((height, width, 3), np.uint8)
+        hor = [imageBlank]*rows
+        hor_con = [imageBlank]*rows
+        for x in range(0, rows):
+            hor[x] = np.hstack(imgArray[x])
+            hor_con[x] = np.concatenate(imgArray[x])
+        ver = np.vstack(hor)
+        ver_con = np.concatenate(hor)
+    else:
+        for x in range(0, rows):
+            imgArray[x] = cv2.resize(imgArray[x], (0, 0), None, scale, scale)
+            if len(imgArray[x].shape) == 2: imgArray[x] = cv2.cvtColor(imgArray[x], cv2.COLOR_GRAY2BGR)
+        hor= np.hstack(imgArray)
+        hor_con= np.concatenate(imgArray)
+        ver = hor
+    return ver
+
+
+# sudoku_solved=[[5,9,4,2,3,6,1,8,7]
+#         [8,7,3,1,4,5,2,9,6]
+#         [6,1,2,8,7,9,3,5,4]
+#         [1,6,7,9,8,2,4,3,5]
+#         [3,8,5,4,1,7,6,2,9]
+#         [2,4,9,6,5,3,7,1,8]
+#         [7,5,6,3,9,1,8,4,2]
+#         [4,2,1,5,6,8,9,7,3]
+#         [9,3,8,7,2,4,5,6,1]]
